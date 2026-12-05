@@ -1,0 +1,22 @@
+{
+  "name": "secure-business-group-chat",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=22.0.0 <23.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @group-chat/server dev",
+    "build": "pnpm --filter @group-chat/server build",
+    "start": "pnpm --filter @group-chat/server start",
+    "typecheck": "pnpm --filter @group-chat/server typecheck",
+    "lint": "pnpm --filter @group-chat/server lint",
+    "test": "pnpm --filter @group-chat/server test",
+    "test:unit": "pnpm --filter @group-chat/server test:unit",
+    "test:integration": "pnpm --filter @group-chat/server test:integration",
+    "db:generate": "pnpm --filter @group-chat/server db:generate",
+    "db:migrate": "pnpm --filter @group-chat/server db:migrate",
+    "audit": "pnpm audit --audit-level=moderate"
+  }
+}
