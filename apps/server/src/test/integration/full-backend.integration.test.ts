@@ -247,6 +247,46 @@ describeWithDb('Full Backend Integration, Concurrency & Security Suite (PostgreS
     expect(syncRes.statusCode).toBe(200);
     expect(syncRes.json().messages).toHaveLength(1);
 
+
+    // Create another conversation shared by Alice and Bob.
+    const secondConvRes = await runtime.app.inject({
+      method: 'POST',
+      url: '/api/v1/conversations',
+      headers: { authorization: `Bearer ${alice.body.accessToken}` },
+      payload: {
+        organizationId: orgId,
+        type: 'group',
+        title: 'Another Conversation',
+        initialMemberUserIds: [bob.body.user.id],
+      },
+    });
+
+    expect(secondConvRes.statusCode).toBe(201);
+    const secondConversationId = secondConvRes.json().conversation.id;
+
+    // Bob must not submit a receipt for a message from a different conversation.
+    const mismatchedReceipt = await runtime.app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${secondConversationId}/messages/${msg1.json().message.id}/receipt`,
+      headers: { authorization: `Bearer ${bob.body.accessToken}` },
+      payload: { status: 'read' },
+    });
+
+    expect(mismatchedReceipt.statusCode).toBe(404);
+    expect(mismatchedReceipt.json().error.code).toBe('RESOURCE_NOT_FOUND');
+
+    // A legitimate receipt for the original conversation must still succeed.
+    const validReceipt = await runtime.app.inject({
+      method: 'POST',
+      url: `/api/v1/conversations/${conversationId}/messages/${msg1.json().message.id}/receipt`,
+      headers: { authorization: `Bearer ${bob.body.accessToken}` },
+      payload: { status: 'read' },
+    });
+
+    expect(validReceipt.statusCode).toBe(200);
+    expect(validReceipt.json().updated).toBe(true);
+
+
     // Realtime auth & unauthorized room join rejection
     const unauthSocket = createSocketClient(baseUrl, { transports: ['websocket'], autoConnect: true });
     await new Promise<void>((resolve) => {

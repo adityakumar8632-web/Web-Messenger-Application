@@ -266,6 +266,27 @@ export class MessageDeliveryService {
 
     const now = new Date();
     await this.db.transaction(async (tx) => {
+
+      // Ensure the message belongs to the conversation supplied by the requester.
+      const [message] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, input.messageId),
+            eq(messages.conversationId, input.conversationId)
+          )
+        )
+        .limit(1);
+
+      if (!message) {
+        throw new AppError({
+          code: ErrorCodes.RESOURCE_NOT_FOUND,
+          statusCode: 404,
+          message: 'Message not found in this conversation.',
+        });
+      }
+
       await tx
         .insert(messageReceipts)
         .values({
