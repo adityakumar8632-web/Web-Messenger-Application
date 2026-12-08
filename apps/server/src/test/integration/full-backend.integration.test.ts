@@ -174,6 +174,19 @@ describeWithDb('Full Backend Integration, Concurrency & Security Suite (PostgreS
     });
     expect(kpRes.statusCode).toBe(201);
 
+
+    // Eve is not a member of Bob's organization and must not consume his KeyPackages.
+    const unauthorizedClaim = await runtime.app.inject({
+      method: 'POST',
+      url: '/api/v1/encryption/key-packages/claim',
+      headers: { authorization: `Bearer ${eve.body.accessToken}` },
+      payload: { targetUserId: bob.body.user.id },
+    });
+
+    expect(unauthorizedClaim.statusCode).toBe(403);
+    expect(unauthorizedClaim.json().error.code).toBe('FORBIDDEN');
+
+
     // 3 concurrent claims against 2 KeyPackages -> exactly 2 succeed, 1 gets 404
     const claimResults = await Promise.all(
       [1, 2, 3].map(() =>
