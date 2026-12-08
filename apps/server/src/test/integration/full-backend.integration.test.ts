@@ -3,6 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { eq } from 'drizzle-orm';
+import { sessions } from '../../infrastructure/database/schema/index.js';
 import { io as createSocketClient } from 'socket.io-client';
 import { buildApp, type BuiltApp } from '../../app.js';
 import { parseEnv } from '../../config/env.js';
@@ -75,51 +77,85 @@ describeWithDb('Full Backend Integration, Concurrency & Security Suite (PostgreS
   }
 
   
-it('allows only one concurrent refresh-token rotation and revokes the token family on reuse', async () => {
-  const reg = await registerUser('concurrent-refresh');
-  const originalCookie = reg.cookies.find((c) => c.name === 'gc_refresh_token');
+  it('allows only one concurrent refresh-token rotation and revokes the token family on reuse', async () => {
+    const reg = await registerUser('concurrent-refresh');
+    const originalCookie = reg.cookies.find((c) => c.name === 'gc_refresh_token');
 
-  expect(originalCookie).toBeDefined();
+    expect(originalCookie).toBeDefined();
 
-  const refreshRequest = () =>
-    runtime.app.inject({
+    const refreshRequest = () =>
+      runtime.app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/refresh',
+        headers: { 'x-csrf-protected': '1' },
+        cookies: { gc_refresh_token: originalCookie!.value },
+      });
+
+    // Both requests deliberately use the same original refresh token.
+    const results = await Promise.all([
+      refreshRequest(),
+      refreshRequest(),
+    ]);
+
+    const successes = results.filter((result) => result.statusCode === 200);
+    const failures = results.filter((result) => result.statusCode === 401);
+
+    expect(successes).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.json().error.code).toBe('REFRESH_TOKEN_REUSE_DETECTED');
+
+    // The losing request must have revoked the entire token family,
+    // including the replacement created by the winning request.
+    const replacementCookie = successes[0]!.cookies.find(
+      (cookie) => cookie.name === 'gc_refresh_token'
+    );
+
+    expect(replacementCookie).toBeDefined();
+
+    const revokedFamilyCheck = await runtime.app.inject({
       method: 'POST',
       url: '/api/v1/auth/refresh',
       headers: { 'x-csrf-protected': '1' },
-      cookies: { gc_refresh_token: originalCookie!.value },
+      cookies: { gc_refresh_token: replacementCookie!.value },
     });
 
-  // Both requests deliberately use the same original refresh token.
-  const results = await Promise.all([
-    refreshRequest(),
-    refreshRequest(),
-  ]);
-
-  const successes = results.filter((result) => result.statusCode === 200);
-  const failures = results.filter((result) => result.statusCode === 401);
-
-  expect(successes).toHaveLength(1);
-  expect(failures).toHaveLength(1);
-  expect(failures[0]!.json().error.code).toBe('REFRESH_TOKEN_REUSE_DETECTED');
-
-  // The losing request must have revoked the entire token family,
-  // including the replacement created by the winning request.
-  const replacementCookie = successes[0]!.cookies.find(
-    (cookie) => cookie.name === 'gc_refresh_token'
-  );
-
-  expect(replacementCookie).toBeDefined();
-
-  const revokedFamilyCheck = await runtime.app.inject({
-    method: 'POST',
-    url: '/api/v1/auth/refresh',
-    headers: { 'x-csrf-protected': '1' },
-    cookies: { gc_refresh_token: replacementCookie!.value },
+    expect(revokedFamilyCheck.statusCode).toBe(401);
   });
 
-  expect(revokedFamilyCheck.statusCode).toBe(401);
-});
+  it('rejects authenticated requests when the associated session has expired', async () => {
+    const reg = await registerUser('expired-session');
 
+    // Confirm the newly registered session initially works.
+    const validRequest = await runtime.app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/sessions',
+      headers: {
+        authorization: `Bearer ${reg.body.accessToken}`,
+      },
+    });
+
+    expect(validRequest.statusCode).toBe(200);
+
+    // Expire the session directly in the test database.
+    await database.db
+      .update(sessions)
+      .set({
+        expiresAt: new Date(Date.now() - 60_000),
+      })
+      .where(eq(sessions.id, reg.body.sessionId));
+
+    // The JWT itself is still valid, but its associated session is expired.
+    const expiredRequest = await runtime.app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/sessions',
+      headers: {
+        authorization: `Bearer ${reg.body.accessToken}`,
+      },
+    });
+
+    expect(expiredRequest.statusCode).toBe(401);
+    expect(expiredRequest.json().error.code).toBe('SESSION_REVOKED');
+  });
 
   it('prevents cross-organization IDOR and enforces atomic MLS KeyPackage claims & idempotent messaging', async () => {
     const alice = await registerUser('alice');
