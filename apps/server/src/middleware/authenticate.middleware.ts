@@ -1,5 +1,5 @@
 import type { FastifyRequest } from 'fastify';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { Database } from '../infrastructure/database/client.js';
 import { devices, sessions, users } from '../infrastructure/database/schema/index.js';
 import type { TokenService } from '../modules/auth/token.service.js';
@@ -27,7 +27,7 @@ export function createAuthenticateHook(db: Database, tokenService: TokenService)
     const token = authHeader.slice('Bearer '.length).trim();
     const actor = await tokenService.verifyAccessToken(token);
 
-    // Verify session, device, and user are still active (prevents revoked session/device reuse)
+    // Verify session, expiry, device, and user are still active.
     const [activeSession] = await db
       .select({
         sessionId: sessions.id,
@@ -44,7 +44,8 @@ export function createAuthenticateHook(db: Database, tokenService: TokenService)
           eq(sessions.id, actor.sessionId),
           eq(sessions.userId, actor.userId),
           eq(sessions.deviceId, actor.deviceId),
-          isNull(sessions.revokedAt)
+          isNull(sessions.revokedAt),
+          gt(sessions.expiresAt, new Date())
         )
       )
       .limit(1);
