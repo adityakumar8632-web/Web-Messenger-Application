@@ -23,7 +23,7 @@ describeWithDb('Full Backend Integration, Concurrency & Security Suite (PostgreS
     const env = parseEnv({
       NODE_ENV: 'test',
       HOST: '127.0.0.1',
-      PORT: '0',
+      PORT: '3001',
       LOG_LEVEL: 'silent',
       DATABASE_URL: testDatabaseUrl,
       APP_ORIGIN: 'http://localhost:3000',
