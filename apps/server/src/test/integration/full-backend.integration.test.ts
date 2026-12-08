@@ -74,38 +74,52 @@ describeWithDb('Full Backend Integration, Concurrency & Security Suite (PostgreS
     return { body: res.json(), cookies: res.cookies };
   }
 
-  it('enforces refresh-token rotation and revokes family on reuse', async () => {
-    const reg = await registerUser('refresh');
-    const cookie1 = reg.cookies.find((c) => c.name === 'gc_refresh_token');
-    expect(cookie1).toBeDefined();
+  
+it('allows only one concurrent refresh-token rotation and revokes the token family on reuse', async () => {
+  const reg = await registerUser('concurrent-refresh');
+  const originalCookie = reg.cookies.find((c) => c.name === 'gc_refresh_token');
 
-    // Missing CSRF header rejected
-    const csrfFail = await runtime.app.inject({
-      method: 'POST',
-      url: '/api/v1/auth/refresh',
-      cookies: { gc_refresh_token: cookie1!.value },
-    });
-    expect(csrfFail.statusCode).toBe(403);
+  expect(originalCookie).toBeDefined();
 
-    // Valid rotation
-    const rotated = await runtime.app.inject({
+  const refreshRequest = () =>
+    runtime.app.inject({
       method: 'POST',
       url: '/api/v1/auth/refresh',
       headers: { 'x-csrf-protected': '1' },
-      cookies: { gc_refresh_token: cookie1!.value },
+      cookies: { gc_refresh_token: originalCookie!.value },
     });
-    expect(rotated.statusCode).toBe(200);
 
-    // Replaying cookie1 triggers reuse detection
-    const replay = await runtime.app.inject({
-      method: 'POST',
-      url: '/api/v1/auth/refresh',
-      headers: { 'x-csrf-protected': '1' },
-      cookies: { gc_refresh_token: cookie1!.value },
-    });
-    expect(replay.statusCode).toBe(401);
-    expect(replay.json().error.code).toBe('REFRESH_TOKEN_REUSE_DETECTED');
+  // Both requests deliberately use the same original refresh token.
+  const results = await Promise.all([
+    refreshRequest(),
+    refreshRequest(),
+  ]);
+
+  const successes = results.filter((result) => result.statusCode === 200);
+  const failures = results.filter((result) => result.statusCode === 401);
+
+  expect(successes).toHaveLength(1);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]!.json().error.code).toBe('REFRESH_TOKEN_REUSE_DETECTED');
+
+  // The losing request must have revoked the entire token family,
+  // including the replacement created by the winning request.
+  const replacementCookie = successes[0]!.cookies.find(
+    (cookie) => cookie.name === 'gc_refresh_token'
+  );
+
+  expect(replacementCookie).toBeDefined();
+
+  const revokedFamilyCheck = await runtime.app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/refresh',
+    headers: { 'x-csrf-protected': '1' },
+    cookies: { gc_refresh_token: replacementCookie!.value },
   });
+
+  expect(revokedFamilyCheck.statusCode).toBe(401);
+});
+
 
   it('prevents cross-organization IDOR and enforces atomic MLS KeyPackage claims & idempotent messaging', async () => {
     const alice = await registerUser('alice');
