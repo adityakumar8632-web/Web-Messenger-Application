@@ -1,3 +1,4 @@
+
 import { z } from 'zod';
 
 const envSchema = z.object({
@@ -75,6 +76,10 @@ const envSchema = z.object({
 
 export type AppEnv = z.infer<typeof envSchema>;
 
+function isPlaceholderSecret(value: string): boolean {
+  return /^(replace_with_|change_me$|changeme$|your[_-])/i.test(value.trim());
+}
+
 export function parseEnv(rawEnv: Record<string, string | undefined>): AppEnv {
   const parsed = envSchema.safeParse(rawEnv);
   if (!parsed.success) {
@@ -85,11 +90,42 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): AppEnv {
   }
 
   if (parsed.data.NODE_ENV === 'production') {
+    const productionSecrets = [
+      ['JWT_ACCESS_SECRET', parsed.data.JWT_ACCESS_SECRET],
+      ['COOKIE_SECRET', parsed.data.COOKIE_SECRET],
+      ['METRICS_AUTH_TOKEN', parsed.data.METRICS_AUTH_TOKEN],
+    ] as const;
+
+    for (const [name, value] of productionSecrets) {
+      if (isPlaceholderSecret(value)) {
+        throw new Error(`${name} must not use a placeholder value in production`);
+      }
+    }
+
     if (parsed.data.METRICS_AUTH_TOKEN.length < 32) {
       throw new Error('METRICS_AUTH_TOKEN must be at least 32 characters in production');
     }
+
     if (parsed.data.STORAGE_PROVIDER === 'memory') {
       throw new Error('STORAGE_PROVIDER=memory is not allowed in production');
+    }
+
+    if (!parsed.data.S3_ENDPOINT) {
+      throw new Error('S3_ENDPOINT is required when STORAGE_PROVIDER=s3 in production');
+    }
+
+    if (
+      parsed.data.S3_ACCESS_KEY_ID === 'minioadmin' ||
+      isPlaceholderSecret(parsed.data.S3_ACCESS_KEY_ID) ||
+      isPlaceholderSecret(parsed.data.S3_SECRET_ACCESS_KEY)
+    ) {
+      throw new Error('S3 credentials must not use default or placeholder values in production');
+    }
+
+    if (parsed.data.EMAIL_PROVIDER === 'console' || parsed.data.EMAIL_PROVIDER === 'noop') {
+      throw new Error(
+        'EMAIL_PROVIDER must use a real delivery provider in production; console and noop are development-only'
+      );
     }
   }
 

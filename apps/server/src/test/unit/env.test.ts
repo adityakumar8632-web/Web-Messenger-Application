@@ -1,3 +1,4 @@
+
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from '../../config/env.js';
 
@@ -39,4 +40,86 @@ describe('parseEnv', () => {
       parseEnv({ ...validBaseEnv, NODE_ENV: 'production', STORAGE_PROVIDER: 'memory' })
     ).toThrow(/STORAGE_PROVIDER=memory/);
   });
+
+  it('rejects placeholder JWT secrets in production', () => {
+    expect(() =>
+      parseEnv({
+        ...validBaseEnv,
+        NODE_ENV: 'production',
+        JWT_ACCESS_SECRET: 'replace_with_a_cryptographically_random_32_char_jwt_secret',
+      })
+    ).toThrow(/JWT_ACCESS_SECRET.*placeholder/);
+  });
+
+  it('rejects placeholder cookie and metrics secrets in production', () => {
+    expect(() =>
+      parseEnv({
+        ...validBaseEnv,
+        NODE_ENV: 'production',
+        COOKIE_SECRET: 'replace_with_a_cryptographically_random_32_char_cookie_secret',
+      })
+    ).toThrow(/COOKIE_SECRET.*placeholder/);
+
+    expect(() =>
+      parseEnv({
+        ...validBaseEnv,
+        NODE_ENV: 'production',
+        METRICS_AUTH_TOKEN: 'replace_with_a_random_32_char_metrics_token_for_dev',
+      })
+    ).toThrow(/METRICS_AUTH_TOKEN.*placeholder/);
+  });
+
+  it('rejects default MinIO credentials in production', () => {
+    expect(() =>
+      parseEnv({
+        ...validBaseEnv,
+        NODE_ENV: 'production',
+        S3_ENDPOINT: 'https://storage.example.com',
+        S3_ACCESS_KEY_ID: 'minioadmin',
+        S3_SECRET_ACCESS_KEY: 'a-real-looking-secret-value-that-is-long-enough',
+      })
+    ).toThrow(/S3 credentials.*default or placeholder/);
+  });
+
+  it('rejects a placeholder S3 secret in production', () => {
+    expect(() =>
+      parseEnv({
+        ...validBaseEnv,
+        NODE_ENV: 'production',
+        S3_ENDPOINT: 'https://storage.example.com',
+        S3_ACCESS_KEY_ID: 'production-access-key',
+        S3_SECRET_ACCESS_KEY: 'replace_with_local_minio_password',
+      })
+    ).toThrow(/S3 credentials.*default or placeholder/);
+  });
+
+  it('requires an explicit S3 endpoint in production', () => {
+    expect(() =>
+      parseEnv({
+        ...validBaseEnv,
+        NODE_ENV: 'production',
+        S3_ACCESS_KEY_ID: 'production-access-key',
+        S3_SECRET_ACCESS_KEY: 'a-real-looking-secret-value-that-is-long-enough',
+      })
+    ).toThrow(/S3_ENDPOINT is required/);
+  });
+
+  it.each(['console', 'noop'] as const)(
+    'rejects %s email delivery in production',
+    (EMAIL_PROVIDER) => {
+      expect(() =>
+        parseEnv({
+          ...validBaseEnv,
+          NODE_ENV: 'production',
+          S3_ENDPOINT: 'https://storage.example.com',
+          S3_ACCESS_KEY_ID: 'production-access-key',
+          S3_SECRET_ACCESS_KEY: 'a-real-looking-secret-value-that-is-long-enough',
+          JWT_ACCESS_SECRET: 'production-jwt-secret-value-that-is-long-enough',
+          COOKIE_SECRET: 'production-cookie-secret-value-that-is-long-enough',
+          METRICS_AUTH_TOKEN: 'production-metrics-token-value-that-is-long-enough',
+          EMAIL_PROVIDER,
+        })
+      ).toThrow(/real delivery provider.*console and noop/);
+    }
+  );
 });
