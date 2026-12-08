@@ -559,22 +559,22 @@ public async refreshSession(rawRefreshToken: string, meta: RequestMeta): Promise
     emailVerified,
   });
 
-  return {
-    accessToken,
-    refreshToken: newRawRefresh,
-    user: {
-      id: user.id,
-      email: user.email,
-      displayName: user.displayName,
-      emailVerified,
-    },
-    device: {
-      id: device.id,
-      deviceLabel: device.deviceLabel,
-    },
-    sessionId: newSession.id,
-  };
-}
+    return {
+      accessToken,
+      refreshToken: newRawRefresh,
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        emailVerified,
+      },
+      device: {
+        id: device.id,
+        deviceLabel: device.deviceLabel,
+      },
+      sessionId: newSession.id,
+    };
+  }
 
   public async logout(sessionId: string, userId: string, meta: RequestMeta): Promise<void> {
     await this.db
