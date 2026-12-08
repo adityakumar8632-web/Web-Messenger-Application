@@ -387,144 +387,195 @@ export class AuthService {
     };
   }
 
-  public async refreshSession(rawRefreshToken: string, meta: RequestMeta): Promise<AuthSessionResult> {
-    const tokenHash = sha256Hex(rawRefreshToken);
-    const now = new Date();
+  
+public async refreshSession(rawRefreshToken: string, meta: RequestMeta): Promise<AuthSessionResult> {
+  const tokenHash = sha256Hex(rawRefreshToken);
+  const now = new Date();
 
-    const [existingSession] = await this.db
-      .select()
-      .from(sessions)
-      .where(eq(sessions.refreshTokenHash, tokenHash))
-      .limit(1);
+  const [existingSession] = await this.db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.refreshTokenHash, tokenHash))
+    .limit(1);
 
-    if (!existingSession) {
-      throw new AppError({
-        code: ErrorCodes.UNAUTHORIZED,
-        statusCode: 401,
-        message: 'Invalid refresh session.',
-      });
-    }
-
-    // Reuse detection: if already rotated/revoked, revoke the entire token family immediately
-    if (existingSession.revokedAt !== null || existingSession.replacedBySessionId !== null) {
-      await this.db
-        .update(sessions)
-        .set({ revokedAt: now })
-        .where(
-          and(
-            eq(sessions.tokenFamilyId, existingSession.tokenFamilyId),
-            isNull(sessions.revokedAt)
-          )
-        );
-
-      await this.auditService.record({
-        actorUserId: existingSession.userId,
-        actorDeviceId: existingSession.deviceId,
-        action: 'auth.refresh_token_reuse_detected',
-        targetType: 'session_family',
-        targetId: existingSession.tokenFamilyId,
-        ipAddress: meta.ipAddress,
-        requestId: meta.requestId,
-      });
-
-      throw new AppError({
-        code: ErrorCodes.REFRESH_TOKEN_REUSE_DETECTED,
-        statusCode: 401,
-        message: 'Session security violation detected. Please sign in again.',
-      });
-    }
-
-    if (existingSession.expiresAt <= now) {
-      throw new AppError({
-        code: ErrorCodes.SESSION_REVOKED,
-        statusCode: 401,
-        message: 'Session has expired.',
-      });
-    }
-
-    const [user] = await this.db
-      .select()
-      .from(users)
-      .where(eq(users.id, existingSession.userId))
-      .limit(1);
-
-    const [device] = await this.db
-      .select()
-      .from(devices)
-      .where(and(eq(devices.id, existingSession.deviceId), isNull(devices.revokedAt)))
-      .limit(1);
-
-    if (!user || user.status !== 'active' || !device) {
-      throw new AppError({
-        code: ErrorCodes.SESSION_REVOKED,
-        statusCode: 401,
-        message: 'Account or device is no longer active.',
-      });
-    }
-
-    const newRawRefresh = generateOpaqueToken(48);
-    const newHash = sha256Hex(newRawRefresh);
-    const newExpiresAt = new Date(
-      Date.now() + this.env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
-    );
-
-    const newSession = await this.db.transaction(async (tx) => {
-      const [inserted] = await tx
-        .insert(sessions)
-        .values({
-          userId: user.id,
-          deviceId: device.id,
-          tokenFamilyId: existingSession.tokenFamilyId,
-          refreshTokenHash: newHash,
-          userAgent: meta.userAgent,
-          ipAddress: meta.ipAddress,
-          expiresAt: newExpiresAt,
-        })
-        .returning();
-
-      if (!inserted) {
-        throw new AppError({
-          code: ErrorCodes.INTERNAL_SERVER_ERROR,
-          statusCode: 500,
-          message: 'Failed to rotate session.',
-        });
-      }
-
-      await tx
-        .update(sessions)
-        .set({
-          revokedAt: now,
-          replacedBySessionId: inserted.id,
-        })
-        .where(eq(sessions.id, existingSession.id));
-
-      return inserted;
+  if (!existingSession) {
+    throw new AppError({
+      code: ErrorCodes.UNAUTHORIZED,
+      statusCode: 401,
+      message: 'Invalid refresh session.',
     });
-
-    const emailVerified = user.emailVerifiedAt !== null;
-    const accessToken = await this.tokenService.signAccessToken({
-      userId: user.id,
-      deviceId: device.id,
-      sessionId: newSession.id,
-      emailVerified,
-    });
-
-    return {
-      accessToken,
-      refreshToken: newRawRefresh,
-      user: {
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-        emailVerified,
-      },
-      device: {
-        id: device.id,
-        deviceLabel: device.deviceLabel,
-      },
-      sessionId: newSession.id,
-    };
   }
+
+  // Reuse detection: revoke every still-active session in this token family.
+  if (existingSession.revokedAt !== null || existingSession.replacedBySessionId !== null) {
+    await this.db
+      .update(sessions)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(sessions.tokenFamilyId, existingSession.tokenFamilyId),
+          isNull(sessions.revokedAt)
+        )
+      );
+
+    await this.auditService.record({
+      actorUserId: existingSession.userId,
+      actorDeviceId: existingSession.deviceId,
+      action: 'auth.refresh_token_reuse_detected',
+      targetType: 'session_family',
+      targetId: existingSession.tokenFamilyId,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+    });
+
+    throw new AppError({
+      code: ErrorCodes.REFRESH_TOKEN_REUSE_DETECTED,
+      statusCode: 401,
+      message: 'Session security violation detected. Please sign in again.',
+    });
+  }
+
+  if (existingSession.expiresAt <= now) {
+    throw new AppError({
+      code: ErrorCodes.SESSION_REVOKED,
+      statusCode: 401,
+      message: 'Session has expired.',
+    });
+  }
+
+  const [user] = await this.db
+    .select()
+    .from(users)
+    .where(eq(users.id, existingSession.userId))
+    .limit(1);
+
+  const [device] = await this.db
+    .select()
+    .from(devices)
+    .where(and(eq(devices.id, existingSession.deviceId), isNull(devices.revokedAt)))
+    .limit(1);
+
+  if (!user || user.status !== 'active' || !device) {
+    throw new AppError({
+      code: ErrorCodes.SESSION_REVOKED,
+      statusCode: 401,
+      message: 'Account or device is no longer active.',
+    });
+  }
+
+  const newRawRefresh = generateOpaqueToken(48);
+  const newHash = sha256Hex(newRawRefresh);
+  const newExpiresAt = new Date(
+    Date.now() + this.env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
+  );
+
+  const newSession = await this.db.transaction(async (tx) => {
+    // Atomically claim the old session. Only one concurrent request can win.
+    const [claimed] = await tx
+      .update(sessions)
+      .set({
+        revokedAt: now,
+      })
+      .where(
+        and(
+          eq(sessions.id, existingSession.id),
+          isNull(sessions.revokedAt),
+          isNull(sessions.replacedBySessionId)
+        )
+      )
+      .returning({ id: sessions.id });
+
+    // Another request already rotated this session.
+    if (!claimed) {
+      return null;
+    }
+
+    const [inserted] = await tx
+      .insert(sessions)
+      .values({
+        userId: user.id,
+        deviceId: device.id,
+        tokenFamilyId: existingSession.tokenFamilyId,
+        refreshTokenHash: newHash,
+        userAgent: meta.userAgent,
+        ipAddress: meta.ipAddress,
+        expiresAt: newExpiresAt,
+      })
+      .returning();
+
+    if (!inserted) {
+      throw new AppError({
+        code: ErrorCodes.INTERNAL_SERVER_ERROR,
+        statusCode: 500,
+        message: 'Failed to rotate session.',
+      });
+    }
+
+    // Link the old session to its replacement.
+    await tx
+      .update(sessions)
+      .set({
+        replacedBySessionId: inserted.id,
+      })
+      .where(eq(sessions.id, existingSession.id));
+
+    return inserted;
+  });
+
+  // A competing request won the atomic claim. Revoke the token family.
+  if (!newSession) {
+    await this.db
+      .update(sessions)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(sessions.tokenFamilyId, existingSession.tokenFamilyId),
+          isNull(sessions.revokedAt)
+        )
+      );
+
+    await this.auditService.record({
+      actorUserId: existingSession.userId,
+      actorDeviceId: existingSession.deviceId,
+      action: 'auth.refresh_token_reuse_detected',
+      targetType: 'session_family',
+      targetId: existingSession.tokenFamilyId,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+    });
+
+    throw new AppError({
+      code: ErrorCodes.REFRESH_TOKEN_REUSE_DETECTED,
+      statusCode: 401,
+      message: 'Session security violation detected. Please sign in again.',
+    });
+  }
+
+  const emailVerified = user.emailVerifiedAt !== null;
+  const accessToken = await this.tokenService.signAccessToken({
+    userId: user.id,
+    deviceId: device.id,
+    sessionId: newSession.id,
+    emailVerified,
+  });
+
+  return {
+    accessToken,
+    refreshToken: newRawRefresh,
+    user: {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      emailVerified,
+    },
+    device: {
+      id: device.id,
+      deviceLabel: device.deviceLabel,
+    },
+    sessionId: newSession.id,
+  };
+}
+
 
   public async logout(sessionId: string, userId: string, meta: RequestMeta): Promise<void> {
     await this.db
