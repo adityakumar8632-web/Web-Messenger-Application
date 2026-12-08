@@ -12,7 +12,7 @@
     requestId: string;
   }) {
     const claimed = await this.db.transaction(async (tx) => {
-      // Enforce tenant isolation before accessing the target user's packages.
+      // Verify that both users share an active organization.
       const membershipResult = await tx.execute(sql`
         SELECT EXISTS (
           SELECT 1
@@ -42,8 +42,6 @@
         ? sql`AND kp.device_id = ${input.targetDeviceId}`
         : sql``;
 
-      // Recheck organization membership in the package query to prevent
-      // a membership-removal race between authorization and package selection.
       const result = await tx.execute(sql`
         SELECT
           kp.id,
@@ -121,7 +119,10 @@
       action: 'encryption.key_package_claimed',
       targetType: 'mls_key_package',
       targetId: claimed.id,
-      metadata: { targetUserId: claimed.userId, targetDeviceId: claimed.deviceId },
+      metadata: {
+        targetUserId: claimed.userId,
+        targetDeviceId: claimed.deviceId,
+      },
       requestId: input.requestId,
     });
 
