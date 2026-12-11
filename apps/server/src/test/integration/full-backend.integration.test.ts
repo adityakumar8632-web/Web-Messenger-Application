@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
-import { sessions } from '../../infrastructure/database/schema/index.js';
+import { sessions, verificationTokens } from '../../infrastructure/database/schema/index.js';
 import { io as createSocketClient } from 'socket.io-client';
 import { buildApp, type BuiltApp } from '../../app.js';
 import { parseEnv } from '../../config/env.js';
@@ -155,6 +155,102 @@ describeWithDb('Full Backend Integration, Concurrency & Security Suite (PostgreS
 
     expect(expiredRequest.statusCode).toBe(401);
     expect(expiredRequest.json().error.code).toBe('SESSION_REVOKED');
+
+    it('allows only one concurrent email-verification token consumption', async () => {
+      const reg = await registerUser('email-token-race');
+
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+      await database.db.insert(verificationTokens).values({
+        userId: reg.body.user.id,
+        purpose: 'email_verify',
+        tokenHash,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const verifyRequest = () =>
+        runtime.app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/verify-email',
+          payload: { token: rawToken },
+        });
+
+      const results = await Promise.all([
+        verifyRequest(),
+        verifyRequest(),
+      ]);
+
+      expect(results.filter((r) => r.statusCode === 200)).toHaveLength(1);
+      expect(results.filter((r) => r.statusCode === 400)).toHaveLength(1);
+    });
+
+    it('allows only one concurrent password-reset token consumption', async () => {
+      const reg = await registerUser('password-token-race');
+
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+      await database.db.insert(verificationTokens).values({
+        userId: reg.body.user.id,
+        purpose: 'password_reset',
+        tokenHash,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const passwords = [
+        'NewPassword-A-2026!',
+        'NewPassword-B-2026!',
+      ];
+
+      const resetResults = await Promise.all(
+        passwords.map((newPassword) =>
+          runtime.app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/password-reset/complete',
+            payload: {
+              token: rawToken,
+              newPassword,
+            },
+          })
+        )
+      );
+
+      expect(resetResults.filter((r) => r.statusCode === 200)).toHaveLength(1);
+      expect(resetResults.filter((r) => r.statusCode === 400)).toHaveLength(1);
+
+      // Confirm that only the password from the successful request works.
+      const successfulIndex = resetResults.findIndex((r) => r.statusCode === 200);
+      expect(successfulIndex).not.toBe(-1);
+
+      const winningPassword = passwords[successfulIndex]!;
+      const losingPassword = passwords[1 - successfulIndex]!;
+
+      const winningLogin = await runtime.app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: {
+          email: reg.body.user.email,
+          password: winningPassword,
+          deviceId: reg.body.device.id,
+        },
+      });
+
+      expect(winningLogin.statusCode).toBe(200);
+
+      const losingLogin = await runtime.app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: {
+          email: reg.body.user.email,
+          password: losingPassword,
+          deviceId: reg.body.device.id,
+        },
+      });
+
+      expect(losingLogin.statusCode).toBe(401);
+    });
+
   });
 
   it('prevents cross-organization IDOR and enforces atomic MLS KeyPackage claims & idempotent messaging', async () => {
