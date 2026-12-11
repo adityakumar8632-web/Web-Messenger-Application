@@ -200,25 +200,47 @@ export class AuthService {
       sessionId: created.session.id,
     };
   }
+  
+public async verifyEmail(rawToken: string, meta: RequestMeta): Promise<void> {
+  const tokenHash = sha256Hex(rawToken);
+  const now = new Date();
 
-  public async verifyEmail(rawToken: string, meta: RequestMeta): Promise<void> {
-    const tokenHash = sha256Hex(rawToken);
-    const now = new Date();
+  const [record] = await this.db
+    .select()
+    .from(verificationTokens)
+    .where(
+      and(
+        eq(verificationTokens.tokenHash, tokenHash),
+        eq(verificationTokens.purpose, 'email_verify'),
+        isNull(verificationTokens.consumedAt),
+        gt(verificationTokens.expiresAt, now)
+      )
+    )
+    .limit(1);
 
-    const [record] = await this.db
-      .select()
-      .from(verificationTokens)
+  if (!record) {
+    throw new AppError({
+      code: ErrorCodes.UNAUTHORIZED,
+      statusCode: 400,
+      message: 'Verification token is invalid or expired.',
+    });
+  }
+
+  await this.db.transaction(async (tx) => {
+    // Atomically consume the token. Only one request can succeed.
+    const [consumed] = await tx
+      .update(verificationTokens)
+      .set({ consumedAt: now })
       .where(
         and(
-          eq(verificationTokens.tokenHash, tokenHash),
-          eq(verificationTokens.purpose, 'email_verify'),
+          eq(verificationTokens.id, record.id),
           isNull(verificationTokens.consumedAt),
           gt(verificationTokens.expiresAt, now)
         )
       )
-      .limit(1);
+      .returning({ id: verificationTokens.id });
 
-    if (!record) {
+    if (!consumed) {
       throw new AppError({
         code: ErrorCodes.UNAUTHORIZED,
         statusCode: 400,
@@ -226,17 +248,11 @@ export class AuthService {
       });
     }
 
-    await this.db.transaction(async (tx) => {
-      await tx
-        .update(verificationTokens)
-        .set({ consumedAt: now })
-        .where(eq(verificationTokens.id, record.id));
-
-      await tx
-        .update(users)
-        .set({ emailVerifiedAt: now, updatedAt: now })
-        .where(eq(users.id, record.userId));
-    });
+    await tx
+      .update(users)
+      .set({ emailVerifiedAt: now, updatedAt: now })
+      .where(eq(users.id, record.userId));
+  });
 
     await this.auditService.record({
       actorUserId: record.userId,
@@ -650,6 +666,7 @@ public async refreshSession(rawRefreshToken: string, meta: RequestMeta): Promise
     });
   }
 
+  
   public async completePasswordReset(
     rawToken: string,
     newPassword: string,
@@ -682,17 +699,33 @@ public async refreshSession(rawRefreshToken: string, meta: RequestMeta): Promise
     const passwordHash = await argon2.hash(newPassword, ARGON2_OPTIONS);
 
     await this.db.transaction(async (tx) => {
-      await tx
+      // Atomically consume the token before changing the password.
+      const [consumed] = await tx
         .update(verificationTokens)
         .set({ consumedAt: now })
-        .where(eq(verificationTokens.id, record.id));
+        .where(
+          and(
+            eq(verificationTokens.id, record.id),
+            isNull(verificationTokens.consumedAt),
+            gt(verificationTokens.expiresAt, now)
+          )
+        )
+        .returning({ id: verificationTokens.id });
+
+      if (!consumed) {
+        throw new AppError({
+          code: ErrorCodes.UNAUTHORIZED,
+          statusCode: 400,
+          message: 'Password reset token is invalid or expired.',
+        });
+      }
 
       await tx
         .update(users)
         .set({ passwordHash, updatedAt: now })
         .where(eq(users.id, record.userId));
 
-      // Revoke all existing sessions on password reset
+      // Revoke all existing sessions on password reset.
       await tx
         .update(sessions)
         .set({ revokedAt: now })
@@ -708,6 +741,7 @@ public async refreshSession(rawRefreshToken: string, meta: RequestMeta): Promise
       requestId: meta.requestId,
     });
   }
+
 
   public async listSessions(userId: string) {
     return this.db
