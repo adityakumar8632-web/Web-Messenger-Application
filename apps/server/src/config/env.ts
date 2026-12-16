@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DEPLOYMENT_STAGE: z.enum(['staging', 'production']).default('production'),
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   LOG_LEVEL: z
@@ -106,26 +107,30 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): AppEnv {
       throw new Error('METRICS_AUTH_TOKEN must be at least 32 characters in production');
     }
 
-    if (parsed.data.STORAGE_PROVIDER === 'memory') {
-      throw new Error('STORAGE_PROVIDER=memory is not allowed in production');
-    }
+    if (parsed.data.DEPLOYMENT_STAGE === 'production') {
+      if (parsed.data.STORAGE_PROVIDER === 'memory') {
+        throw new Error('STORAGE_PROVIDER=memory is not allowed in production');
+      }
 
-    if (!parsed.data.S3_ENDPOINT) {
-      throw new Error('S3_ENDPOINT is required when STORAGE_PROVIDER=s3 in production');
-    }
+      if (!parsed.data.S3_ENDPOINT) {
+        throw new Error('S3_ENDPOINT is required when STORAGE_PROVIDER=s3 in production');
+      }
 
-    if (
-      parsed.data.S3_ACCESS_KEY_ID === 'minioadmin' ||
-      isPlaceholderSecret(parsed.data.S3_ACCESS_KEY_ID) ||
-      isPlaceholderSecret(parsed.data.S3_SECRET_ACCESS_KEY)
-    ) {
-      throw new Error('S3 credentials must not use default or placeholder values in production');
-    }
+      if (
+        parsed.data.S3_ACCESS_KEY_ID === 'minioadmin' ||
+        isPlaceholderSecret(parsed.data.S3_ACCESS_KEY_ID) ||
+        isPlaceholderSecret(parsed.data.S3_SECRET_ACCESS_KEY)
+      ) {
+        throw new Error(
+          'S3 credentials must not use default or placeholder values in production'
+        );
+      }
 
-    if (parsed.data.EMAIL_PROVIDER === 'console' || parsed.data.EMAIL_PROVIDER === 'noop') {
-      throw new Error(
-        'EMAIL_PROVIDER must use a real delivery provider in production; console and noop are development-only'
-      );
+      if (parsed.data.EMAIL_PROVIDER === 'console' || parsed.data.EMAIL_PROVIDER === 'noop') {
+        throw new Error(
+          'EMAIL_PROVIDER must use a real delivery provider in production; console and noop are development-only'
+        );
+      }
     }
   }
 
