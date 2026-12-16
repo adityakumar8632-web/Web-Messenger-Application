@@ -35,6 +35,25 @@ describe('parseEnv', () => {
     ).toThrow(/PostgreSQL/);
   });
 
+  it('allows memory storage and noop email in staging while enforcing production secrets', () => {
+    const parsed = parseEnv({
+      ...validBaseEnv,
+      NODE_ENV: 'production',
+      DEPLOYMENT_STAGE: 'staging',
+      STORAGE_PROVIDER: 'memory',
+      EMAIL_PROVIDER: 'noop',
+    });
+
+    expect(parsed.DEPLOYMENT_STAGE).toBe('staging');
+    expect(parsed.STORAGE_PROVIDER).toBe('memory');
+    expect(parsed.EMAIL_PROVIDER).toBe('noop');
+  });
+
+  it('defaults DEPLOYMENT_STAGE to production', () => {
+    const parsed = parseEnv(validBaseEnv);
+    expect(parsed.DEPLOYMENT_STAGE).toBe('production');
+  });
+
   it('rejects memory storage in production', () => {
     expect(() =>
       parseEnv({ ...validBaseEnv, NODE_ENV: 'production', STORAGE_PROVIDER: 'memory' })
