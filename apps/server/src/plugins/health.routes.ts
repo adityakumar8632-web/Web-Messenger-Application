@@ -90,4 +90,47 @@ export async function registerHealthRoutes(
       });
     }
   );
+
+
+  if (deps.env.DEPLOYMENT_STAGE === 'staging') {
+    typedApp.get(
+      '/health/proxy-diagnostic',
+      {
+        schema: {
+          tags: ['Operational'],
+          summary: 'Temporary staging-only proxy diagnostic',
+          response: {
+            200: z.object({
+              forwardedForMarkerAccepted: z.boolean(),
+              resolvedIpMatchesSocket: z.boolean(),
+            }),
+          },
+        },
+      },
+      async (request) => {
+        const headerValue = request.headers[METRICS_TOKEN_HEADER];
+        const providedToken = typeof headerValue === 'string' ? headerValue : '';
+
+        if (
+          !providedToken ||
+          !timingSafeEqualStrings(deps.env.METRICS_AUTH_TOKEN, providedToken)
+        ) {
+          throw new AppError({
+            code: ErrorCodes.UNAUTHORIZED,
+            statusCode: 401,
+            message: 'Valid metrics token is required.',
+          });
+        }
+
+        const socketAddress = request.raw.socket.remoteAddress;
+
+        return {
+          forwardedForMarkerAccepted: request.ip === '198.51.100.77',
+          resolvedIpMatchesSocket:
+            typeof socketAddress === 'string' && request.ip === socketAddress,
+        };
+      }
+    );
+  }
+
 }

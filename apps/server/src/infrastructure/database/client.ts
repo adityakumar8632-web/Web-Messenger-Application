@@ -14,6 +14,9 @@ export interface DatabaseClient {
 export function createDatabaseClient(env: AppEnv): DatabaseClient {
   const pool = new Pool({
     connectionString: env.DATABASE_URL,
+    ssl: new URL(env.DATABASE_URL).searchParams.get('sslmode') === 'require'
+    ? { rejectUnauthorized: false }
+    : undefined,
     max: env.DB_POOL_MAX,
     idleTimeoutMillis: env.DB_IDLE_TIMEOUT_MS,
     connectionTimeoutMillis: env.DB_CONNECTION_TIMEOUT_MS,

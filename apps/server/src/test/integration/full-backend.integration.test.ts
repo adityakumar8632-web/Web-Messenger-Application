@@ -55,8 +55,15 @@ describeWithDb('Full Backend Integration, Concurrency & Security Suite (PostgreS
   });
 
   afterAll(async () => {
-    await runtime.close();
-    await database.close();
+    try {
+      if (typeof runtime !== 'undefined') {
+        await runtime.close();
+      }
+    } finally {
+      if (typeof database !== 'undefined') {
+        await database.close();
+      }
+    }
   });
 
   async function registerUser(prefix: string) {
