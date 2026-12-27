@@ -101,6 +101,7 @@ export async function registerHealthRoutes(
           summary: 'Temporary staging-only proxy diagnostic',
           response: {
             200: z.object({
+              cfConnectingIpPresent: z.boolean(),
               forwardedForMarkerAccepted: z.boolean(),
               resolvedIpMatchesSocket: z.boolean(),
               forwardedForMarkerPresent: z.boolean(),
@@ -155,6 +156,10 @@ export async function registerHealthRoutes(
 
             trueClientIpMarkerAccepted:
               request.headers['true-client-ip'] === marker,
+
+            cfConnectingIpPresent:
+            typeof request.headers['cf-connecting-ip'] === 'string' &&
+            request.headers['cf-connecting-ip'].length > 0,
         };
       }
     );
