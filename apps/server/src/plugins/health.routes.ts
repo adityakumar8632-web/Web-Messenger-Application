@@ -103,6 +103,11 @@ export async function registerHealthRoutes(
             200: z.object({
               forwardedForMarkerAccepted: z.boolean(),
               resolvedIpMatchesSocket: z.boolean(),
+              forwardedForMarkerPresent: z.boolean(),
+              forwardedForMarkerFirst: z.boolean(),
+              forwardedForMarkerLast: z.boolean(),
+              cfConnectingIpMarkerAccepted: z.boolean(),
+              trueClientIpMarkerAccepted: z.boolean(),
             }),
           },
         },
@@ -123,11 +128,33 @@ export async function registerHealthRoutes(
         }
 
         const socketAddress = request.raw.socket.remoteAddress;
+        const marker = '198.51.100.77';
+
+        const forwardedForHeader = request.headers['x-forwarded-for'];
+
+        const forwardedForValues =
+          typeof forwardedForHeader === 'string'
+            ? forwardedForHeader.split(',').map((value) => value.trim())
+            : Array.isArray(forwardedForHeader)
+              ? forwardedForHeader.flatMap((value) => value.split(',').map((item) => item.trim()))
+              : [];
 
         return {
-          forwardedForMarkerAccepted: request.ip === '198.51.100.77',
-          resolvedIpMatchesSocket:
-            typeof socketAddress === 'string' && request.ip === socketAddress,
+            forwardedForMarkerAccepted: request.ip === marker,
+
+            resolvedIpMatchesSocket:
+              typeof socketAddress === 'string' && request.ip === socketAddress,
+
+            forwardedForMarkerPresent: forwardedForValues.includes(marker),
+            forwardedForMarkerFirst: forwardedForValues[0] === marker,
+            forwardedForMarkerLast:
+              forwardedForValues[forwardedForValues.length - 1] === marker,
+
+            cfConnectingIpMarkerAccepted:
+              request.headers['cf-connecting-ip'] === marker,
+
+            trueClientIpMarkerAccepted:
+              request.headers['true-client-ip'] === marker,
         };
       }
     );
